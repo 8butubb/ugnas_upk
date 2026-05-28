@@ -1,0 +1,291 @@
+///
+/// build-upk.yml
+/// 描述：GitHub Action 工作流 - 自动构建 Docker 镜像并打包为 UGOS Pro UPK 安装包
+/// 作者：AI Generated
+/// 创建日期：2026-05-28
+/// 最后修改：2026-05-28
+///
+name: Build Docker UPK
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      app_id:
+        description: "Application ID (e.g. com.example.docker.myapp)"
+        required: true
+        default: "com.example.docker.myapp"
+      app_version:
+        description: "Application version (e.g. 0.1.0)"
+        required: true
+        default: "0.1.0"
+      build_number:
+        description: "Build number"
+        required: true
+        default: "1"
+      docker_image:
+        description: "Docker image name without tag (e.g. docker.io/mycompany/myapp)"
+        required: true
+        default: "docker.io/mycompany/myapp"
+      dockerfile_path:
+        description: "Dockerfile path relative to repo root"
+        required: false
+        default: "Dockerfile"
+      build_context:
+        description: "Docker build context path relative to repo root"
+        required: false
+        default: "."
+      project_yaml_path:
+        description: "project.yaml path relative to repo root"
+        required: false
+        default: "project.yaml"
+      docker_compose_path:
+        description: "docker-compose.yaml path relative to repo root"
+        required: false
+        default: "docker-compose.yaml"
+      icon_path:
+        description: "Icon PNG file path (256x256) relative to repo root"
+        required: false
+        default: "icon.png"
+      ugcli_version:
+        description: "ugcli tool version"
+        required: false
+        default: "v1.1.0.12"
+
+env:
+  REGISTRY: docker.io
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    outputs:
+      app_id: ${{ steps.config.outputs.app_id }}
+      app_version: ${{ steps.config.outputs.app_version }}
+      build_number: ${{ steps.config.outputs.build_number }}
+      docker_image: ${{ steps.config.outputs.docker_image }}
+      docker_tag: ${{ steps.config.outputs.docker_tag }}
+      dockerfile_path: ${{ steps.config.outputs.dockerfile_path }}
+      build_context: ${{ steps.config.outputs.build_context }}
+      project_yaml_path: ${{ steps.config.outputs.project_yaml_path }}
+      docker_compose_path: ${{ steps.config.outputs.docker_compose_path }}
+      icon_path: ${{ steps.config.outputs.icon_path }}
+      ugcli_version: ${{ steps.config.outputs.ugcli_version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install yq
+        run: |
+          if ! command -v yq &>/dev/null; then
+            sudo curl -fSL -o /usr/local/bin/yq \
+              "https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64"
+            sudo chmod +x /usr/local/bin/yq
+          fi
+
+      - name: Configure build parameters
+        id: config
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG_NAME="${GITHUB_REF#refs/tags/v}"
+            PROJECT_YAML="project.yaml"
+            echo "app_id=$(yq '.app_id' "${PROJECT_YAML}")" >> "$GITHUB_OUTPUT"
+            echo "app_version=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+            echo "build_number=${{ github.run_number }}" >> "$GITHUB_OUTPUT"
+            echo "docker_image=$(yq '.services.app.image' docker-compose.yaml 2>/dev/null | cut -d: -f1 || echo 'docker.io/mycompany/myapp')" >> "$GITHUB_OUTPUT"
+            echo "docker_tag=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+            echo "dockerfile_path=Dockerfile" >> "$GITHUB_OUTPUT"
+            echo "build_context=." >> "$GITHUB_OUTPUT"
+            echo "project_yaml_path=project.yaml" >> "$GITHUB_OUTPUT"
+            echo "docker_compose_path=docker-compose.yaml" >> "$GITHUB_OUTPUT"
+            echo "icon_path=icon.png" >> "$GITHUB_OUTPUT"
+            echo "ugcli_version=v1.1.0.12" >> "$GITHUB_OUTPUT"
+          else
+            echo "app_id=${{ inputs.app_id }}" >> "$GITHUB_OUTPUT"
+            echo "app_version=${{ inputs.app_version }}" >> "$GITHUB_OUTPUT"
+            echo "build_number=${{ inputs.build_number }}" >> "$GITHUB_OUTPUT"
+            echo "docker_image=${{ inputs.docker_image }}" >> "$GITHUB_OUTPUT"
+            echo "docker_tag=${{ inputs.app_version }}" >> "$GITHUB_OUTPUT"
+            echo "dockerfile_path=${{ inputs.dockerfile_path }}" >> "$GITHUB_OUTPUT"
+            echo "build_context=${{ inputs.build_context }}" >> "$GITHUB_OUTPUT"
+            echo "project_yaml_path=${{ inputs.project_yaml_path }}" >> "$GITHUB_OUTPUT"
+            echo "docker_compose_path=${{ inputs.docker_compose_path }}" >> "$GITHUB_OUTPUT"
+            echo "icon_path=${{ inputs.icon_path }}" >> "$GITHUB_OUTPUT"
+            echo "ugcli_version=${{ inputs.ugcli_version }}" >> "$GITHUB_OUTPUT"
+          fi
+
+          echo "=== Build Configuration ==="
+          echo "App ID:        $(cat "$GITHUB_OUTPUT" | grep '^app_id=' | cut -d= -f2)"
+          echo "App Version:   $(cat "$GITHUB_OUTPUT" | grep '^app_version=' | cut -d= -f2)"
+          echo "Build Number:  $(cat "$GITHUB_OUTPUT" | grep '^build_number=' | cut -d= -f2)"
+          echo "Docker Image:  $(cat "$GITHUB_OUTPUT" | grep '^docker_image=' | cut -d= -f2)"
+          echo "Docker Tag:    $(cat "$GITHUB_OUTPUT" | grep '^docker_tag=' | cut -d= -f2)"
+
+  build-and-pack:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            platform: linux/amd64
+          - arch: arm64
+            platform: linux/arm64
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install yq
+        run: |
+          if ! command -v yq &>/dev/null; then
+            sudo curl -fSL -o /usr/local/bin/yq \
+              "https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64"
+            sudo chmod +x /usr/local/bin/yq
+          fi
+
+      - name: Set up QEMU
+        uses: docker/setup-qemu-action@v3
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Registry
+        if: env.REGISTRY_CREDENTIALS == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ secrets.DOCKER_USERNAME }}
+          password: ${{ secrets.DOCKER_PASSWORD }}
+        env:
+          REGISTRY_CREDENTIALS: ${{ secrets.DOCKER_USERNAME != '' }}
+
+      - name: Build Docker image for ${{ matrix.arch }}
+        uses: docker/build-push-action@v5
+        with:
+          context: ${{ needs.prepare.outputs.build_context }}
+          file: ${{ needs.prepare.outputs.dockerfile_path }}
+          platforms: ${{ matrix.platform }}
+          load: true
+          tags: |
+            ${{ needs.prepare.outputs.docker_image }}:${{ needs.prepare.outputs.docker_tag }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Export Docker image as tar
+        run: |
+          IMAGE_NAME="${{ needs.prepare.outputs.docker_image }}:${{ needs.prepare.outputs.docker_tag }}"
+          TAR_NAME="image-${{ matrix.arch }}.tar"
+          docker save -o "${TAR_NAME}" "${IMAGE_NAME}"
+          echo "Exported ${IMAGE_NAME} -> ${TAR_NAME}"
+          ls -lh "${TAR_NAME}"
+
+      - name: Download ugcli
+        run: |
+          UGCLI_VERSION="${{ needs.prepare.outputs.ugcli_version }}"
+          UGCLI_URL="https://osswaf.ugnas.com/pro/ugcli/download/ugcli-${UGCLI_VERSION}-linux-amd64"
+          echo "Downloading ugcli from ${UGCLI_URL}..."
+          curl -fSL -o ugcli "${UGCLI_URL}"
+          chmod +x ugcli
+          sudo mv ugcli /usr/local/bin/ugcli
+          ugcli --version
+
+      - name: Prepare UPK project structure
+        run: |
+          ARCH="${{ matrix.arch }}"
+          PROJECT_YAML="${{ needs.prepare.outputs.project_yaml_path }}"
+          COMPOSE_YAML="${{ needs.prepare.outputs.docker_compose_path }}"
+          ICON="${{ needs.prepare.outputs.icon_path }}"
+
+          PROJECT_DIR="build_project"
+          mkdir -p "${PROJECT_DIR}/rootfs_${ARCH}/images"
+          mkdir -p "${PROJECT_DIR}/rootfs_common"
+
+          cp "${PROJECT_YAML}" "${PROJECT_DIR}/project.yaml"
+          cp "${COMPOSE_YAML}" "${PROJECT_DIR}/rootfs_common/docker-compose.yaml"
+
+          if [ -f "${ICON}" ]; then
+            cp "${ICON}" "${PROJECT_DIR}/rootfs_common/icon.png"
+          else
+            echo "::warning::Icon file ${ICON} not found, skipping icon"
+          fi
+
+          cp "image-${ARCH}.tar" "${PROJECT_DIR}/rootfs_${ARCH}/images/"
+
+          if [ "${ARCH}" = "arm64" ]; then
+            mkdir -p "${PROJECT_DIR}/rootfs_amd64/images"
+          else
+            mkdir -p "${PROJECT_DIR}/rootfs_arm64/images"
+          fi
+
+          echo "Project structure:"
+          find "${PROJECT_DIR}" -type f
+
+      - name: Update project.yaml version
+        run: |
+          APP_VERSION="${{ needs.prepare.outputs.app_version }}"
+          PROJECT_DIR="build_project"
+          yq -i ".version = \"${APP_VERSION}\"" "${PROJECT_DIR}/project.yaml"
+          echo "Updated project.yaml version to ${APP_VERSION}"
+
+      - name: Check project configuration
+        run: |
+          cd build_project
+          ugcli check
+
+      - name: Pack UPK for ${{ matrix.arch }}
+        run: |
+          BUILD_NUMBER="${{ needs.prepare.outputs.build_number }}"
+          ARCH="${{ matrix.arch }}"
+
+          cd build_project
+          ugcli pack --arch "${ARCH}" --build "${BUILD_NUMBER}"
+
+          echo "Build output:"
+          find build_dir -name "*.upk" -type f
+
+      - name: Upload UPK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: upk-${{ matrix.arch }}
+          path: build_project/build_dir/pkgs/upk/*.upk
+          retention-days: 30
+
+  release:
+    needs: [prepare, build-and-pack]
+    runs-on: ubuntu-latest
+    if: startsWith(github.ref, 'refs/tags/')
+    permissions:
+      contents: write
+    steps:
+      - name: Download all UPK artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: upk-artifacts
+          merge-multiple: true
+
+      - name: List UPK files
+        run: |
+          echo "Generated UPK files:"
+          find upk-artifacts -name "*.upk" -type f -exec ls -lh {} \;
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v1
+        with:
+          files: upk-artifacts/**/*.upk
+          generate_release_notes: true
+          body: |
+            ## UGOS Pro Docker APP UPK Package
+
+            **App ID:** `${{ needs.prepare.outputs.app_id }}`
+            **Version:** `${{ needs.prepare.outputs.app_version }}.${{ needs.prepare.outputs.build_number }}`
+
+            ### Download Instructions
+            1. Download the corresponding UPK file based on your NAS architecture:
+               - `amd64_*.upk` for x86_64 NAS devices
+               - `arm64_*.upk` for ARM64 NAS devices
+            2. Open "App Center" on your UGREEN NAS device
+            3. Click "Manual Install" and select the downloaded UPK file
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

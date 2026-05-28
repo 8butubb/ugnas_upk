@@ -1,0 +1,63 @@
+spec_version: "2.1"
+app_id: com.example.docker.myapp
+version: 0.1.0
+support_arch:
+  - amd64
+  - arm64
+is_docker_app: true
+only_admin: true
+port: 29090
+open_type: tab
+tag_types:
+  - utility
+depend_fw_version: 1.13.0.0000
+depend_docker_version: 1.7.0.0000
+parameters:
+  - key: PATH
+    type: path
+    multi: true
+    required: true
+    i18n:
+      en-US:
+        name: Resource Access Paths
+        description: Multiple paths can be configured
+      zh-CN:
+        name: 资源访问路径
+        description: 可配置多个路径
+  - key: ACCOUNT
+    type: string
+    required: false
+    i18n:
+      en-US:
+        name: Login Account
+        description: 6-8 characters
+      zh-CN:
+        name: 登录账号
+        description: 长度6-8位
+  - key: PASSWORD
+    type: password
+    required: false
+    i18n:
+      en-US:
+        name: Login Password
+        description: At least 8 characters
+      zh-CN:
+        name: 登录密码
+        description: 至少8位
+i18n:
+  en-US:
+    name: My Docker APP
+    description: My Docker APP Description
+    author: My Company
+    official: https://myapp.example.com
+    help: https://myapp.example.com/help
+    publisher: My Company
+    publisher_link: https://mycompany.example.com
+  zh-CN:
+    name: 我的Docker应用
+    description: 我的Docker应用描述
+    author: 演示应用开发者
+    official: https://myapp.example.com.cn
+    help: https://myapp.example.com.cn/help
+    publisher: 演示应用发布者
+    publisher_link: https://mycompany.example.com.cn

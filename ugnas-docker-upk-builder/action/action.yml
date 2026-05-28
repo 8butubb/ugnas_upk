@@ -1,0 +1,183 @@
+///
+/// action.yml
+/// 描述：可复用 GitHub Action - 将 Docker 应用打包为 UGOS Pro UPK 安装包
+/// 作者：AI Generated
+/// 创建日期：2026-05-28
+/// 最后修改：2026-05-28
+///
+name: "Build UGOS Pro UPK"
+description: "Build Docker image and package as UGOS Pro UPK installation package for amd64/arm64"
+inputs:
+  app_id:
+    description: "Application ID (e.g. com.example.docker.myapp)"
+    required: true
+  app_version:
+    description: "Application version (e.g. 0.1.0)"
+    required: true
+  build_number:
+    description: "Build number"
+    required: true
+    default: "1"
+  docker_image:
+    description: "Docker image name with tag (e.g. docker.io/mycompany/myapp:0.1.0)"
+    required: true
+  arch:
+    description: "Target architecture (amd64, arm64, or all)"
+    required: false
+    default: "all"
+  dockerfile_path:
+    description: "Dockerfile path relative to workspace"
+    required: false
+    default: "Dockerfile"
+  build_context:
+    description: "Docker build context path relative to workspace"
+    required: false
+    default: "."
+  project_yaml_path:
+    description: "project.yaml path relative to workspace"
+    required: false
+    default: "project.yaml"
+  docker_compose_path:
+    description: "docker-compose.yaml path relative to workspace"
+    required: false
+    default: "docker-compose.yaml"
+  icon_path:
+    description: "Icon PNG file path (256x256) relative to workspace"
+    required: false
+    default: "icon.png"
+  ugcli_version:
+    description: "ugcli tool version"
+    required: false
+    default: "v1.1.0.12"
+  skip_docker_build:
+    description: "Skip Docker build if image already exists"
+    required: false
+    default: "false"
+outputs:
+  upk_files:
+    description: "Paths to generated UPK files"
+    value: ${{ steps.pack.outputs.upk_files }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Install dependencies
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y curl
+
+        if ! command -v yq &>/dev/null; then
+          sudo curl -fSL -o /usr/local/bin/yq \
+            "https://github.com/mikefarah/yq/releases/latest/download/yq_linux_amd64"
+          sudo chmod +x /usr/local/bin/yq
+        fi
+
+    - name: Install ugcli
+      shell: bash
+      run: |
+        UGCLI_VERSION="${{ inputs.ugcli_version }}"
+        UGCLI_URL="https://osswaf.ugnas.com/pro/ugcli/download/ugcli-${UGCLI_VERSION}-linux-amd64"
+        curl -fSL -o /tmp/ugcli "${UGCLI_URL}"
+        chmod +x /tmp/ugcli
+        sudo mv /tmp/ugcli /usr/local/bin/ugcli
+        ugcli --version
+
+    - name: Set up QEMU
+      if: inputs.arch == 'all' || inputs.arch == 'arm64'
+      uses: docker/setup-qemu-action@v3
+
+    - name: Set up Docker Buildx
+      uses: docker/setup-buildx-action@v3
+
+    - name: Determine architectures
+      id: arches
+      shell: bash
+      run: |
+        if [ "${{ inputs.arch }}" = "all" ]; then
+          echo "list=amd64 arm64" >> "$GITHUB_OUTPUT"
+        else
+          echo "list=${{ inputs.arch }}" >> "$GITHUB_OUTPUT"
+        fi
+
+    - name: Build and pack for each architecture
+      id: pack
+      shell: bash
+      run: |
+        APP_ID="${{ inputs.app_id }}"
+        APP_VERSION="${{ inputs.app_version }}"
+        BUILD_NUMBER="${{ inputs.build_number }}"
+        DOCKER_IMAGE="${{ inputs.docker_image }}"
+        DOCKERFILE="${{ inputs.dockerfile_path }}"
+        CONTEXT="${{ inputs.build_context }}"
+        PROJECT_YAML="${{ inputs.project_yaml_path }}"
+        COMPOSE_YAML="${{ inputs.docker_compose_path }}"
+        ICON="${{ inputs.icon_path }}"
+        SKIP_BUILD="${{ inputs.skip_docker_build }}"
+
+        IMAGE_NAME="${DOCKER_IMAGE%%:*}"
+        IMAGE_TAG="${DOCKER_IMAGE##*:}"
+        if [ "${IMAGE_NAME}" = "${IMAGE_TAG}" ]; then
+          IMAGE_TAG="${APP_VERSION}"
+        fi
+        FULL_TAG="${IMAGE_NAME}:${IMAGE_TAG}"
+
+        ALL_UPK=""
+        WORKSPACE="$(pwd)"
+
+        for ARCH in ${{ steps.arches.outputs.list }}; do
+          echo "=== Processing architecture: ${ARCH} ==="
+          PLATFORM="linux/${ARCH}"
+
+          if [ "${SKIP_BUILD}" != "true" ]; then
+            echo "Building Docker image for ${ARCH}..."
+            docker buildx build \
+              --platform "${PLATFORM}" \
+              -t "${FULL_TAG}" \
+              -f "${DOCKERFILE}" \
+              --load \
+              "${CONTEXT}"
+          fi
+
+          TAR_NAME="image-${ARCH}.tar"
+          echo "Exporting Docker image to ${TAR_NAME}..."
+          docker save -o "${TAR_NAME}" "${FULL_TAG}"
+
+          PROJECT_DIR="build_project_${ARCH}"
+          rm -rf "${PROJECT_DIR}"
+          mkdir -p "${PROJECT_DIR}/rootfs_${ARCH}/images"
+          mkdir -p "${PROJECT_DIR}/rootfs_common"
+
+          cp "${PROJECT_YAML}" "${PROJECT_DIR}/project.yaml"
+          yq -i ".version = \"${APP_VERSION}\"" "${PROJECT_DIR}/project.yaml"
+
+          cp "${COMPOSE_YAML}" "${PROJECT_DIR}/rootfs_common/docker-compose.yaml"
+
+          if [ -f "${ICON}" ]; then
+            cp "${ICON}" "${PROJECT_DIR}/rootfs_common/icon.png"
+          fi
+
+          cp "${TAR_NAME}" "${PROJECT_DIR}/rootfs_${ARCH}/images/"
+
+          echo "Checking project for ${ARCH}..."
+          (cd "${PROJECT_DIR}" && ugcli check)
+
+          echo "Packing UPK for ${ARCH}..."
+          (cd "${PROJECT_DIR}" && ugcli pack --arch "${ARCH}" --build "${BUILD_NUMBER}")
+
+          UPK_FILE=$(find "${PROJECT_DIR}/build_dir" -name "*.upk" -type f | head -1)
+          if [ -n "${UPK_FILE}" ]; then
+            echo "Generated: ${UPK_FILE}"
+            if [ -n "${ALL_UPK}" ]; then
+              ALL_UPK="${ALL_UPK}\n${UPK_FILE}"
+            else
+              ALL_UPK="${UPK_FILE}"
+            fi
+          fi
+
+          rm -f "${TAR_NAME}"
+        done
+
+        echo -e "upk_files=${ALL_UPK}" >> "$GITHUB_OUTPUT"
+        echo "=== All UPK files ==="
+        echo -e "${ALL_UPK}"

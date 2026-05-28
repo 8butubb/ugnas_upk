@@ -1,0 +1,15 @@
+services:
+  app:
+    image: docker.io/mycompany/myapp:0.1.0
+    volumes:
+      - ./config:/opt/myapp/config
+      - ${PATH}
+    network_mode: bridge
+    ports:
+      - 29090:9090
+    environment:
+      - UMASK=022
+      - TZ=${TZ}
+      - ACCOUNT=${ACCOUNT}
+      - PASSWORD=${PASSWORD}
+    restart: always
